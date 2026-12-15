@@ -43,9 +43,34 @@ export function parseRegion(html,now=new Date()){
  for(const e of nodes){if(/EventCancelled/.test(e.eventStatus||''))continue;const url=safeUrl(e.url||e.URL);if(!url||!e.name)continue;const loc=e.location||{},city=loc.address?.addressLocality||'';const schedules=Array.isArray(e.eventSchedule)&&e.eventSchedule.length?e.eventSchedule:[{startDate:e.startDate,endDate:e.endDate}];const seen=new Set();for(const t of schedules){const start=(t.startDate||'').slice(0,10),end=(t.endDate||t.startDate||'').slice(0,10);if(!dateRE.test(start)||!dateRE.test(end)||end<today||start>limit||seen.has(start))continue;seen.add(start);const prices=(Array.isArray(e.offers)?e.offers:e.offers?[e.offers]:[]).filter(o=>o.price!==undefined&&o.price!==null&&o.price!==''&&Number.isFinite(Number(o.price))).map(o=>Number(o.price));const free=e.isAccessibleForFree===true||(prices.length>0&&prices.every(p=>p===0));const text=e.name;const category=/markt|market/i.test(text)?'Markets':/licht|lumineu/i.test(text)?'Light trails':/concert|muziek|music/i.test(text)?'Music':/festival/i.test(text)?'Festivals':'Culture';const time=t.startDate?.slice(11,16);const endTime=t.endDate?.slice(11,16);out.push({id:'utrecht-region:'+new URL(url).pathname.split('/').slice(-2).join(':')+':'+start,source:'utrecht-region',title:e.name,city,venue:[loc.name,city].filter(Boolean).join(', '),start,end,hours:time?(time+(endTime?'–'+endTime:'')):'Check times with source',category,family:null,free:free?true:prices.length?false:null,price:free?'Free entry':prices.length?'Listed from €'+Math.min(...prices).toFixed(2):'Check price with organiser',description:'Listed by Visit Utrecht Region. Check the source for admission details and any date exceptions.',url,checkedAt:null,fetchedAt:now.toISOString(),lat:Number.isFinite(Number(loc.geo?.latitude))&&loc.geo?.latitude!=null?Number(loc.geo.latitude):null,lon:Number.isFinite(Number(loc.geo?.longitude))&&loc.geo?.longitude!=null?Number(loc.geo.longitude):null});}}
  return out;
 }
+export const NATUURLIJK_URL='https://www.utrechtnatuurlijk.nl/activiteit-type/onze-activiteiten/?view=upcoming&_activity-location=159';
+export function parseNatuurlijk(html,now=new Date()){
+ const cards=[...html.matchAll(/<article\b[^>]*class=["'][^"']*activity-card[^"']*["'][^>]*>([\s\S]*?)<\/article>/gi)];
+ if(!cards.length)throw Error('Utrecht Natuurlijk activity layout unavailable');
+ const text=s=>decode(String(s||'').replace(/<[^>]*>/g,' ')).replace(/\s+/g,' ').trim();
+ const months=['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'];
+ const today=localDay(now),limit=localDay(new Date(now.getTime()+30*864e5)),out=[];
+ for(const [,body] of cards){
+  const title=text((body.match(/<h[23]\b[^>]*>([\s\S]*?)<\/h[23]>/i)||[])[1]);
+  const link=decode((body.match(/<a\b[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*overlay-link/i)||[])[1]||'');
+  let u;try{u=new URL(link);if(u.origin!=='https://www.utrechtnatuurlijk.nl'||!u.pathname.startsWith('/activiteit/'))continue}catch{continue}
+  const start=u.searchParams.get('date');if(!title||!dateRE.test(start||'')||start<today||start>limit)continue;
+  const displayed=text(body).match(/\b(\d{1,2})\s+(januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december)\s+(\d{4})\b/i);
+  if(!displayed||`${displayed[3]}-${String(months.indexOf(displayed[2].toLowerCase())+1).padStart(2,'0')}-${displayed[1].padStart(2,'0')}`!==start)continue;
+  const tags=[...body.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map(m=>text(m[1]));
+  const amounts=tags.filter(t=>/^€?\s*\d+(?:[,.]\d{2})?$/.test(t)).map(t=>Number(t.replace(/[^\d,.]/g,'').replace(',','.')));
+  const labelledFree=tags.includes('Gratis'),paid=tags.includes('Betaald');const conflict=(labelledFree&&paid)||(labelledFree&&amounts.some(p=>p>0));
+  const free=conflict?null:labelledFree?true:paid?false:null;
+  const family=tags.some(t=>/^(Peuters|Kinderen|Gezinnen|Alle leeftijden)$/.test(t))?true:tags.includes('Volwassenen')?false:null;
+  const hours=tags.find(t=>/\d{1,2}[.:]\d{2}\s*(?:-|–|tot)/.test(t))||'Check times with organiser';
+  out.push({id:'utrecht-natuurlijk:'+u.pathname.split('/').filter(Boolean).pop()+':'+start,source:'utrecht-natuurlijk',title,city:'Utrecht',venue:'Eilandsteede, Utrecht',start,end:start,hours,category:family?'Family':'Culture',family,free,price:conflict?'Price unclear — check organiser':free?'Free entry':paid&&amounts.length?'Listed €'+Math.min(...amounts).toFixed(2):'Check price with organiser',description:'Activity at Eilandsteede. Check Utrecht Natuurlijk for age guidance, registration and availability.',url:u.href,checkedAt:now.toISOString(),fetchedAt:now.toISOString(),lat:null,lon:null});
+ }
+ return out;
+}
+
 export async function collectAll(fetcher=fetch,now=new Date()){
  const read=async u=>{const r=await fetcher(u,{signal:AbortSignal.timeout(15000),headers:{Accept:'text/html,application/xml,application/json'}});if(!r.ok)throw Error('HTTP '+r.status);return r.text()};
- const definitions=[{id:'the-list',name:'The List Access',url:'https://thelistaccess.nl/events/data',run:async()=>(await collect(fetcher,now)).events},{id:'agenda-desk',name:'AgendaDesk Nederland',url:'https://agendacloud.nl/rss',run:async()=>parseRSS(await read('https://agendacloud.nl/feed.xml'),now)},{id:'utrecht-region',name:'Visit Utrecht Region',url:'https://www.visitutrechtregion.com/nl/evenementen',run:async()=>{let list=[];for(let page=1;page<=3;page++)list.push(...parseRegion(await read('https://www.visitutrechtregion.com/nl/evenementen'+(page>1?'?page='+page:'')),now));return list}}];
+ const definitions=[{id:'utrecht-natuurlijk',name:'Utrecht Natuurlijk · Eilandsteede',url:NATUURLIJK_URL,run:async()=>parseNatuurlijk(await read(NATUURLIJK_URL),now)},{id:'the-list',name:'The List Access',url:'https://thelistaccess.nl/events/data',run:async()=>(await collect(fetcher,now)).events},{id:'agenda-desk',name:'AgendaDesk Nederland',url:'https://agendacloud.nl/rss',run:async()=>parseRSS(await read('https://agendacloud.nl/feed.xml'),now)},{id:'utrecht-region',name:'Visit Utrecht Region',url:'https://www.visitutrechtregion.com/nl/evenementen',run:async()=>{let list=[];for(let page=1;page<=3;page++)list.push(...parseRegion(await read('https://www.visitutrechtregion.com/nl/evenementen'+(page>1?'?page='+page:'')),now));return list}}];
  const results=await Promise.allSettled(definitions.map(d=>d.run()));return definitions.map((d,i)=>results[i].status==='fulfilled'?{...d,run:undefined,status:'ok',events:results[i].value,fetchedAt:now.toISOString()}:{...d,run:undefined,status:'error',error:String(results[i].reason.message).slice(0,160)});
 }
 export function mergeSources(previous,results,now=new Date()){
