@@ -1,0 +1,1 @@
+{"name":"utrecht-events-updater","main":"worker.js","compatibility_date":"2026-12-01","triggers":{"crons":["0 5,6 * * *"]},"kv_namespaces":[{"binding":"EVENTS","id":"c2dadac662f5460f867d01cad28b1674"}]}

@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {normalize,parseRSS,parseRegion,mergeSources,refreshAll,collect} from '../worker/collector.mjs';
+const now=new Date('2026-12-13T21:00:00Z');
+assert.equal(normalize({date:'2026-12-01',name:'Old',city:'Utrecht',slug:'old',sourceUrl:'https://example.com'},now),null);
+assert.equal(normalize({date:'2026-12-14',name:'Cancelled',city:'Utrecht',slug:'cancelled',sourceUrl:'https://example.com',status:'cancelled'},now),null);
+assert.equal(normalize({date:'2026-12-14',name:'Unknown price',city:'Utrecht',slug:'test',sourceUrl:'https://example.com'},now).free,null);
+const rss='<rss><channel><item><title>Family &amp; fun</title><link>https://example.com/e</link><category>Jeugd &amp; familie</category><agendadesk:eventDate>2026-12-14</agendadesk:eventDate><agendadesk:locationAddress>Utrecht, Road 1</agendadesk:locationAddress><agendadesk:price>Gratis</agendadesk:price></item></channel></rss>';
+const parsed=parseRSS(rss,now);assert.equal(parsed[0].title,'Family & fun');assert.equal(parsed[0].city,'Utrecht');assert.equal(parsed[0].free,true);assert.equal(parsed[0].family,true);
+const region=parseRegion('<script type="application/ld+json">'+JSON.stringify({'@type':'Event',name:'Two openings',url:'https://example.com/e',location:{address:{addressLocality:'Utrecht'}},eventSchedule:[{startDate:'2026-12-14T10:00:00',endDate:'2026-12-14T17:00:00'},{startDate:'2026-12-17T10:00:00',endDate:'2026-12-17T17:00:00'}]})+'</script>',now);assert.equal(region.length,2);assert.equal(region[0].end,'2026-12-14');assert.equal(region[1].start,'2026-12-17');
+const old={events:[{id:'failed:1',source:'failed',title:'Keep me',city:'Utrecht',start:'2026-12-14',end:'2026-12-14'},{id:'ok:old',source:'ok',title:'Remove me',start:'2026-12-14',end:'2026-12-14'}]};const merged=mergeSources(old,[{id:'failed',status:'error'},{id:'ok',status:'ok',events:[]}],now);assert.equal(merged.events.length,1);assert.equal(merged.events[0].id,'failed:1');
+await assert.rejects(collect(async()=>Response.json({events:[],next:'https://evil.example/'}),now),/Unexpected feed/);
+const storage=new Map([['events.json',JSON.stringify(old)]]);const bucket={put:async(k,v)=>storage.set(k,v)};await assert.rejects(refreshAll(bucket,old,async()=>new Response('',{status:503}),now));assert.deepEqual(JSON.parse(storage.get('events.json')),old);
+console.log('Collector checks passed: cancellation, unknown prices, date schedules, partial failures, pagination safety and persistence.');
