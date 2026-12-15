@@ -9,7 +9,7 @@ export default {
  },
  async fetch(request,env){
   if(new URL(request.url).pathname!=='/events')return new Response('Utrecht event updater. Open /events for the JSON feed.');
-  try{const bucket=kvBucket(env);let o=await bucket.get('events.json');if(!o||!(await o.json()).sources?.some(s=>s.id==='utrecht-natuurlijk')){const d=await refreshAll(bucket,{events:[]});return new Response(JSON.stringify(d),{headers})}return new Response(await o.text(),{headers})}
+  try{const bucket=kvBucket(env);let o=await bucket.get('events.json');if(!o||!(await o.json()).sources?.some(s=>s.id==='utrecht-natuurlijk')){const d=await refreshAll(bucket,o?await o.json():{events:[]});return new Response(JSON.stringify(d),{headers})}return new Response(await o.text(),{headers})}
   catch{return Response.json({error:'Event sources unavailable; retry later.'},{status:503,headers})}
  }
 };
